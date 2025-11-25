@@ -3,14 +3,20 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'; 
+
+// UUDET VAKIOT OLETUSMUSAALLE
+const DEFAULT_AUDIO_URL = 'bpmtesti.m4a'; 
+const DEFAULT_AUDIO_NAME = 'teostovapaa fr';
 
 let scene, camera, renderer, composer;
 let tesseractGroup, particleSystem, axisLines, stars;
 let ritualRing, midCage, trebleDust, theEye;
-let theGrid; // UUSI: Hypersurface Grid
+let theGrid; // Hypersurface Grid
+let solidTesseract;
+let caPass;
 
 let vertices4D = [], edges = [];
-// KÄYTTÄJÄN UUDET PARAMETRIT:
 const params = { size: 2.8, rotSpeed: 0.007, bloomStrength: 2.5, projectionDist: 6.5, initialFOV: 60 };
 let angles = { xw: 0, yw: 0, zw: 0 };
 let shearVector = new THREE.Vector4(0,0,0,0);
@@ -21,6 +27,24 @@ let lastPeakTime = 0, currentVolume = 0.8, isPlaying = false;
 const peakCooldown = 130;
 const bassThreshold = 100;
 
+// FPS SEURANTA
+let stats = {
+    frameCount: 0,
+    prevTime: performance.now(),
+    fpsElement: null,
+    update: function() {
+        this.frameCount++;
+        const time = performance.now();
+        const delta = time - this.prevTime;
+        if (delta >= 1000) {
+            const fps = (this.frameCount * 1000) / delta;
+            if (this.fpsElement) this.fpsElement.textContent = `FPS: ${Math.round(fps)}`;
+            this.frameCount = 0;
+            this.prevTime = time;
+        }
+    }
+};
+
 // BPM ja Global Hue
 let lastBeat = 0;
 let beatTimes = [];
@@ -29,7 +53,43 @@ let masterHue = 0.0; // Globaali väriarvo (HSL 0-1)
 
 let spectrumCanvas, ctx;
 
-// --- 4D LOGIIKKA ---
+// --- APUFUNKTIOT & VISUAALIT (ei muutoksia) ---
+function noiseOffset(v4, time, mid) {
+    const noiseX = Math.sin(v4.x * 0.5 + time) * 0.5 + Math.cos(v4.w * 0.3 + time * 1.5) * 0.5;
+    const noiseY = Math.sin(v4.y * 0.5 + time * 0.8) * 0.5 + Math.cos(v4.z * 0.4 + time * 1.2) * 0.5;
+    const strength = mid * 0.5;
+    return new THREE.Vector4(noiseX, noiseY, noiseX * 0.7, noiseY * 0.3).multiplyScalar(strength);
+}
+
+// Chromatic Aberration Shader (Yksinkertainen versio)
+const ChromaticAberrationShader = {
+    uniforms: {
+        'tDiffuse': { value: null },
+        'amount': { value: 0.0 }
+    },
+    vertexShader: `
+        varying vec2 vUv;
+        void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+        }
+    `,
+    fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform float amount;
+        varying vec2 vUv;
+        void main() {
+            vec2 offset = amount * vec2(0.01, 0.01);
+            vec4 colorR = texture2D(tDiffuse, vUv + offset);
+            vec4 colorG = texture2D(tDiffuse, vUv);
+            vec4 colorB = texture2D(tDiffuse, vUv - offset);
+            
+            gl_FragColor = vec4(colorR.r, colorG.g, colorB.b, 1.0);
+        }
+    `
+};
+
+// ... (4D LOGIIKKA, VISUALS, REBUILD - Osa tähän) ...
 function project4DTo3D(v4) {
   const f = params.projectionDist / (params.projectionDist - v4.w);
   return new THREE.Vector3(v4.x * f, v4.y * f, v4.z * f);
@@ -40,7 +100,7 @@ function rotate4D(v, angle, plane) {
   const p = v.clone();
   switch (plane) {
     case 'xy': p.x = c*v.x - s*v.y; p.y = s*v.x + c*v.y; break;
-    case 'xz': p.x = c*v.x - s*v.z; p.z = s*v.x + c*v.z; break;
+    case 'xz': p.x = c*v.x - s*v.z; p.z = s*v.y + c*v.z; break;
     case 'xw': p.x = c*v.x - s*v.w; p.w = s*v.x + c*v.w; break;
     case 'yz': p.y = c*v.y - s*v.z; p.z = s*v.y + c*v.z; break;
     case 'yw': p.y = c*v.y - s*v.w; p.w = s*v.y + c*v.w; break;
@@ -67,7 +127,19 @@ function createTesseract() {
     }
 }
 
-// --- VISUALS ---
+function createSolidTesseract() {
+    const geo = new THREE.IcosahedronGeometry(params.size * 0.8, 1);
+    const mat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.0,
+        wireframe: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.BackSide
+    });
+    solidTesseract = new THREE.Mesh(geo, mat);
+    tesseractGroup.add(solidTesseract);
+}
 
 function createAxes() {
   if (axisLines) tesseractGroup.remove(axisLines);
@@ -196,7 +268,6 @@ function createTrebleDust() {
   scene.add(trebleDust);
 }
 
-// UUSI: Ruudukon luominen ja Shader-määritelmät
 function createTheGrid() {
   const geo = new THREE.PlaneGeometry(120, 120, 60, 60); 
 
@@ -220,11 +291,9 @@ function createTheGrid() {
       }
 
       void main() {
-        // Vääristys ruudukon Z-koordinaatin mukaan ja ajan myötä
         float distortion = sin(position.x * 0.4 + time * 1.5) * 0.5;
         distortion += sin(position.y * 0.4 + time * 1.5) * 0.5;
         
-        // Vääristetään Z-akselilla audion mukaan
         vec3 displacedPosition = position;
         displacedPosition.z += distortion * audioIntensity * 5.0; 
         displacedPosition.z += audioIntensity * 1.5; 
@@ -232,7 +301,6 @@ function createTheGrid() {
         vec4 mvPosition = modelViewMatrix * vec4(displacedPosition, 1.0);
         gl_Position = projectionMatrix * mvPosition;
 
-        // Väri: Kirkkaus riippuu vääristymästä ja audion voimakkuudesta
         float brightness = 0.05 + audioIntensity * 0.2;
         vColor = hsv2rgb(vec3(masterHue, 1.0, brightness));
       }
@@ -240,7 +308,6 @@ function createTheGrid() {
     fragmentShader: `
       varying vec3 vColor;
       void main() {
-        // Hehkuva viivapiirros
         gl_FragColor = vec4(vColor, 0.8);
       }
     `,
@@ -251,8 +318,8 @@ function createTheGrid() {
   });
 
   theGrid = new THREE.Mesh(geo, mat);
-  theGrid.rotation.x = Math.PI / 2; // Käännä taso vaakatasoon
-  theGrid.position.y = -7; // Aseta hieman Tesseraktin alapuolelle
+  theGrid.rotation.x = Math.PI / 2;
+  theGrid.position.y = -7;
   scene.add(theGrid);
 }
 
@@ -262,6 +329,7 @@ function rebuild() {
   tesseractGroup = new THREE.Group();
   scene.add(tesseractGroup);
   createTesseract();
+  createSolidTesseract();
   createAxes();
   edges.forEach(() => {
     const geo = new THREE.BufferGeometry();
@@ -279,6 +347,7 @@ function rebuild() {
   particleSystem = new THREE.Points(pGeo, pMat);
   tesseractGroup.add(particleSystem);
 }
+// ... (4D LOGIIKKA, VISUALS, REBUILD - Osa tähän asti) ...
 
 // --- AUDIO & SPECTRUM ---
 function initSpectrumCanvas() {
@@ -286,7 +355,7 @@ function initSpectrumCanvas() {
   if (spectrumCanvas) {
     spectrumCanvas.style.display = 'block';
     ctx = spectrumCanvas.getContext('2d');
-    const resize = () => { spectrumCanvas.width = window.innerWidth; spectrumCanvas.height = 120; };
+    const resize = () => { spectrumCanvas.width = window.innerWidth; spectrumCanvas.height = 50; }; 
     resize(); window.addEventListener('resize', resize);
   }
 }
@@ -376,26 +445,81 @@ function updateAudio() {
   return kick;
 }
 
-function loadNewAudio(file) {
-  if (audio) { audio.pause(); audio.src = ""; audio = null; }
-  if (audioContext) { audioContext.close().catch(() => {}); audioContext = null; }
+function fadeAudio(oldAudio, durationMs, callback) {
+    if (!oldAudio) return callback();
+    const startVolume = oldAudio.volume;
+    const startTime = performance.now();
 
-  const url = URL.createObjectURL(file);
-  audio = new Audio(url); audio.loop = true; audio.volume = currentVolume;
-  audioContext = new (window.AudioContext || window.webkitAudioContext)();
-  analyser = audioContext.createAnalyser();
-  analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0.85;
-  const source = audioContext.createMediaElementSource(audio);
-  source.connect(analyser); analyser.connect(audioContext.destination);
-  dataArray = new Uint8Array(analyser.frequencyBinCount);
-  document.getElementById('trackName').textContent = file.name;
-  isPlaying = false; updatePlayPauseButtons();
-  beatTimes = []; bpm = 0; lastBeat = 0;
-  const bpmElement = document.getElementById('bpmValue');
-  if (bpmElement) bpmElement.textContent = "---";
+    function fadeOut() {
+        const timeElapsed = performance.now() - startTime;
+        const remainingVolume = 1 - (timeElapsed / durationMs);
+        
+        if (remainingVolume <= 0) {
+            oldAudio.volume = 0;
+            oldAudio.pause();
+            if (callback) callback();
+        } else {
+            oldAudio.volume = Math.max(0, startVolume * remainingVolume);
+            requestAnimationFrame(fadeOut);
+        }
+    }
+    fadeOut();
 }
 
+// UUSI FUNKTIO: Yleinen audion alustus
+function setupAudio(url, name, isBlobUrl) { // LISÄTTY: isBlobUrl parametri
+    if (audio) { audio.src = ""; audio = null; } 
+
+    // Vapautetaan edellinen blob-URL, jos sellainen oli käytössä
+    if (isBlobUrl && audio && audio.src.startsWith('blob:')) {
+        URL.revokeObjectURL(audio.src);
+    }
+    
+    audio = new Audio(url); 
+    audio.loop = true; 
+    audio.volume = currentVolume;
+    
+    if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    
+    analyser = audioContext.createAnalyser();
+    analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0.85;
+    const source = audioContext.createMediaElementSource(audio);
+    source.connect(analyser); analyser.connect(audioContext.destination);
+    dataArray = new Uint8Array(analyser.frequencyBinCount);
+    
+    document.getElementById('trackName').textContent = name;
+    isPlaying = false; 
+    updatePlayPauseButtons();
+    beatTimes = []; bpm = 0; lastBeat = 0;
+    const bpmElement = document.getElementById('bpmValue');
+    if (bpmElement) bpmElement.textContent = "---";
+    
+    // Yritä käynnistää toisto
+    audioContext.resume().then(() => { 
+        audio.play().catch(e => console.log("Audio play failed, waiting for user gesture:", e));
+        isPlaying = true;
+        updatePlayPauseButtons();
+    });
+}
+
+function loadDefaultAudio() {
+    // isBlobUrl on false, koska kyseessä on suora tiedostonimi
+    setupAudio(DEFAULT_AUDIO_URL, DEFAULT_AUDIO_NAME, false); 
+}
+
+// MUUTETTU: loadNewAudio lähettää nyt tiedon siitä, että kyseessä on blob-URL
+function loadNewAudio(file) {
+  const url = URL.createObjectURL(file);
+  // Kutsu fadeAudio, ja lataa uusi audio vasta kun vanha on fadettu
+  fadeAudio(audio, 1000, () => {
+    // isBlobUrl on true, koska kyseessä on juuri luotu blob-URL
+    setupAudio(url, file.name, true); 
+  });
+}
+
+
 document.getElementById('audioFile').addEventListener('change', e => { if (e.target.files[0]) loadNewAudio(e.target.files[0]); });
+document.getElementById('loadDefaultBtn').addEventListener('click', loadDefaultAudio);
 document.getElementById('volumeSlider').addEventListener('input', e => { currentVolume = e.target.value; if (audio) audio.volume = currentVolume; });
 document.getElementById('playBtn').addEventListener('click', () => { if (!audio || isPlaying) return; audioContext.resume().then(() => { audio.play(); isPlaying = true; updatePlayPauseButtons(); }); });
 document.getElementById('pauseBtn').addEventListener('click', () => { if (audio && isPlaying) { audio.pause(); isPlaying = false; updatePlayPauseButtons(); } });
@@ -404,7 +528,7 @@ function updatePlayPauseButtons() {
   document.getElementById('pauseBtn').style.opacity = isPlaying ? '1' : '0.5';
 }
 
-// --- UI HELPERS ---
+// --- UI HELPERS & INIT & ANIMATE (Ei muutoksia) ---
 function updateMatrixUI(xw, yw, zw) {
   const format = (n) => (n < 0 ? "" : " ") + n.toFixed(3);
   const cx = Math.cos(xw), sx = Math.sin(xw);
@@ -447,6 +571,10 @@ function init() {
 
   const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), params.bloomStrength, 0.4, 0.9);
   composer.addPass(bloom);
+  
+  caPass = new ShaderPass(ChromaticAberrationShader);
+  caPass.renderToScreen = true;
+  composer.addPass(caPass);
 
   new OrbitControls(camera, renderer.domElement);
 
@@ -455,9 +583,12 @@ function init() {
   createMidCage();
   createTrebleDust();
   createTheEye(); 
-  createTheGrid(); // HYPERSURFACE RUUDUKKO ALUSTETTU
+  createTheGrid();
   initSpectrumCanvas(); 
   rebuild();
+
+  stats.fpsElement = document.getElementById('fpsDisplay');
+
   animate();
 }
 
@@ -466,8 +597,13 @@ function animate() {
   const kick = updateAudio();
   const time = performance.now() * 0.001;
 
-  // GLOBAALI VÄRISYKLI
+  // UUSI: GLOBAALIN VÄRIN PÄIVITYS JA CSS-MUUTTUJIEN ASETUS
   masterHue = (masterHue + (0.00005 + mid * 0.0008)) % 1;
+  const masterColor = new THREE.Color().setHSL(masterHue, 1.0, 0.6);
+  const root = document.documentElement;
+  root.style.setProperty('--master-color-hex', `#${masterColor.getHexString()}`);
+  root.style.setProperty('--master-color-rgb', `${Math.round(masterColor.r*255)}, ${Math.round(masterColor.g*255)}, ${Math.round(masterColor.b*255)}`);
+
   const backgroundColor = new THREE.Color().setHSL(masterHue, 0.8, 0.02);
   scene.background.set(backgroundColor);
   scene.fog.color.set(backgroundColor);
@@ -484,9 +620,12 @@ function animate() {
   shearVector.set(Math.sin(time*0.5), Math.cos(time*0.3), Math.sin(time*0.7), Math.cos(time*0.9)).normalize();
 
 
-  // 4D LASKENTA
+  // 4D LASKENTA ja GEOMETRIAN VÄÄRISTYMÄ (Noise)
   let transformedVertices = vertices4D.map(v => {
-    let p = rotate4D(rotate4D(rotate4D(v, angles.xw, 'xw'), angles.yw, 'yw'), angles.zw, 'zw');
+    const noise = noiseOffset(v, time, mid);
+    const v_distorted = v.clone().add(noise);
+
+    let p = rotate4D(rotate4D(rotate4D(v_distorted, angles.xw, 'xw'), angles.yw, 'yw'), angles.zw, 'zw');
     const dot = p.x * shearVector.x + p.y * shearVector.y + p.z * shearVector.z + p.w * shearVector.w;
     p.addScaledVector(shearVector, dot * (bass * 1.5));
     return p;
@@ -496,7 +635,24 @@ function animate() {
   if (kick) pulse += 0.3;
   tesseractGroup.scale.setScalar(pulse);
 
-  // UUSI: RUUDUKON PÄIVITYS
+  // SOLID LAYER PÄIVITYS
+  if (solidTesseract) {
+    const targetOpacity = THREE.MathUtils.lerp(0.01, 0.25, volume);
+    solidTesseract.material.opacity = THREE.MathUtils.lerp(solidTesseract.material.opacity, targetOpacity, 0.1);
+    const solidHue = (masterHue + 0.5) % 1;
+    solidTesseract.material.color.setHSL(solidHue, 0.8, 0.5 + bass * 0.5);
+    solidTesseract.rotation.y += speed * 0.5;
+    solidTesseract.rotation.x -= speed * 0.2;
+  }
+
+  // CHROMATIC ABERRATION PÄIVITYS
+  if (caPass) {
+    const caTarget = THREE.MathUtils.lerp(0.001, 0.02, treble);
+    const caFinal = kick ? 0.05 : caTarget;
+    caPass.uniforms.amount.value = THREE.MathUtils.lerp(caPass.uniforms.amount.value, caFinal, 0.15);
+  }
+
+  // RUUDUKON PÄIVITYS
   if (theGrid) {
     const intensity = THREE.MathUtils.lerp(mid, mid + volume * 0.5, 0.5);
     theGrid.material.uniforms.time.value = time;
@@ -504,7 +660,7 @@ function animate() {
     theGrid.material.uniforms.masterHue.value = masterHue;
   }
 
-  // --- THE EYE CONTROL ---
+  // --- MUUT PÄIVITYKSET --- (Eye, Ring, Cage, Dust, Bloom jne.)
   if (theEye) {
     theEye.lookAt(camera.position);
     const eyeScale = 1.0 + (bass * 0.5) + (mid * 0.2);
@@ -519,7 +675,6 @@ function animate() {
     theEye.userData.sprite.material.color.setHSL(masterHue, 1.0, 0.8);
   }
 
-  // MUUT ELEMENTIT PÄIVITYS
   if (ritualRing) {
     ritualRing.rotation.y = time * 0.1;
     ritualRing.material.uniforms.time.value = time;
@@ -540,7 +695,6 @@ function animate() {
     trebleDust.material.color.setHSL((masterHue + 0.2) % 1, 1.0, 0.5 + treble * 0.5);
   }
 
-  // BLOOM-EFEKTI
   let targetBloom = params.bloomStrength + bass * 2.0;
   if (kick) targetBloom += 1.5;
   composer.passes[1].strength = THREE.MathUtils.lerp(composer.passes[1].strength || 1.5, targetBloom, 0.15);
@@ -590,6 +744,9 @@ function animate() {
 
   // UI PÄIVITYS
   updateMatrixUI(angles.xw, angles.yw, angles.zw);
+  
+  // UUSI: FPS päivitys
+  stats.update();
 
   composer.render();
 }
@@ -600,11 +757,9 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
 
-  // Päivitetään 2D canvasin koko
   if (spectrumCanvas) {
     spectrumCanvas.width = window.innerWidth;
   }
 });
 
-// Kutsu Init kun lataus on valmis
 window.onload = init;

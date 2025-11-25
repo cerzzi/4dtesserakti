@@ -17,30 +17,30 @@
 </head>
 <body>
 
-  <div id="matrixDisplay">
-    <h3>4D ROTATION MATRIX</h3>
-    <div id="matrixContent">INITIALIZING...</div>
-  </div>
+  <div id="fpsDisplay">FPS: ---</div> <div id="ui">
+    
+    <div id="leftColumn"> <div id="matrixDisplay">
+            <h3>4D ROTATION MATRIX</h3>
+            <div id="matrixContent">INITIALIZING...</div>
+        </div>
 
-  <div id="ui">
-    <div id="uploadContainer">
-      <input type="file" id="audioFile" accept="audio/*">
-      <label for="audioFile">Lataa äänitiedosto</label>
-      <p id="trackName">Ei kappaletta</p>
-
-      <div id="volumeControl">
-        <span>VOL</span>
-        <input type="range" id="volumeSlider" min="0" max="1" step="0.01" value="0.8">
-      </div>
-
-      <div id="playControls">
-        <button id="playBtn">PLAY</button>
-        <button id="pauseBtn">PAUSE</button>
-      </div>
+        <div id="uploadContainer">
+            <input type="file" id="audioFile" accept="audio/*">
+            <label for="audioFile">Lataa oma äänitiedosto</label> <button id="loadDefaultBtn">Lataa Oletusbiisi</button> <p id="trackName">Ei kappaletta</p>
+    
+            <div id="volumeControl">
+                <span>VOL</span>
+                <input type="range" id="volumeSlider" min="0" max="1" step="0.01" value="0.8">
+            </div>
+    
+            <div id="playControls">
+                <button id="playBtn">PLAY</button>
+                <button id="pauseBtn">PAUSE</button>
+            </div>
+        </div>
     </div>
 
-    <div id="info">
-      <h2>OBSIDIAN CORE</h2>
+    <div id="info"> <h2>OBSIDIAN CORE</h2>
       
       <div id="bpmContainer">
         <span class="label">DETECTED BPM:</span>
