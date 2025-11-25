@@ -1,49 +1,10 @@
 <!DOCTYPE html>
 <html lang="fi">
 <head>
-  <meta charset="utf-8">
-  <title>4D Tesserakti – Tietokonegrafiikan perusteet demo</title>
-  <style>
-    body { margin: 0; overflow: hidden; background: #000; font-family: Arial, sans-serif; }
-    canvas { display: block; }
-    
-    #info {
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      background: rgba(0,0,0,0.8);
-      color: #0ff;
-      padding: 15px;
-      border-radius: 10px;
-      border: 1px solid #0ff;
-      font-size: 14px;
-      min-width: 280px;
-      box-shadow: 0 0 20px #0ff;
-      z-index: 100;
-    }
-    #info h2 { margin: 0 0 10px 0; color: #0ff; text-align: center; }
-    .vec { margin: 6px 0; }
-    .label { display: inline-block; width: 40px; font-weight: bold; }
-    .x { color: #ff0066; }
-    .y { color: #00ff00; }
-    .z { color: #0088ff; }
-    .w { color: #ffff00; }
-  </style>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/dat-gui/0.7.9/dat.gui.min.js"></script>
-</head>
-<body>
-  <div id="info">
-    <h2>4D Tesserakti Demo</h2>
-    <div class="vec"><span class="label x">X:</span> <span id="lenX">0.00</span></div>
-    <div class="vec"><span class="label y">Y:</span> <span id="lenY">0.00</span></div>
-    <div class="vec"><span class="label z">Z:</span> <span id="lenZ">0.00</span></div>
-    <div class="vec"><span class="label w">W:</span> <span id="lenW">0.00</span></div>
-    <hr style="border: 0; border-top: 1px solid #0ff; margin: 10px 0;">
-    <div class="vec">xw-kulma: <span id="angXW">0</span>°</div>
-    <div class="vec">yw-kulma: <span id="angYW">0</span>°</div>
-    <div class="vec">zw-kulma: <span id="angZW">0</span>°</div>
-    <div class="vec">Translaatio W: <span id="transW">0.00</span></div>
-  </div>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OBSIDIAN TESSERACT - ULTIMATE</title>
+  <link rel="stylesheet" href="styles.css">
 
   <script type="importmap">
     {
@@ -53,6 +14,55 @@
       }
     }
   </script>
+</head>
+<body>
+
+  <div id="matrixDisplay">
+    <h3>4D ROTATION MATRIX</h3>
+    <div id="matrixContent">INITIALIZING...</div>
+  </div>
+
+  <div id="ui">
+    <div id="uploadContainer">
+      <input type="file" id="audioFile" accept="audio/*">
+      <label for="audioFile">Lataa äänitiedosto</label>
+      <p id="trackName">Ei kappaletta</p>
+
+      <div id="volumeControl">
+        <span>VOL</span>
+        <input type="range" id="volumeSlider" min="0" max="1" step="0.01" value="0.8">
+      </div>
+
+      <div id="playControls">
+        <button id="playBtn">PLAY</button>
+        <button id="pauseBtn">PAUSE</button>
+      </div>
+    </div>
+
+    <div id="info">
+      <h2>OBSIDIAN CORE</h2>
+      
+      <div id="bpmContainer">
+        <span class="label">DETECTED BPM:</span>
+        <span id="bpmValue">---</span>
+      </div>
+      <hr>
+
+      <div class="vec"><span class="x">X:</span> <span id="lenX">0.00</span></div>
+      <div class="vec"><span class="y">Y:</span> <span id="lenY">0.00</span></div>
+      <div class="vec"><span class="z">Z:</span> <span id="lenZ">0.00</span></div>
+      <div class="vec"><span class="w">W:</span> <span id="lenW">0.00</span></div>
+      <hr>
+
+      <div class="meter"><span>BASS</span>  <div class="bar"><div id="bassBar" class="fill"></div></div>   <span id="bassLevel">0%</span></div>
+      <div class="meter"><span>MID</span>   <div class="bar"><div id="midBar" class="fill mid"></div></div>    <span id="midLevel">0%</span></div>
+      <div class="meter"><span>TREB</span>  <div class="bar"><div id="trebleBar" class="fill treb"></div></div> <span id="trebleLevel">0%</span></div>
+      <div class="meter"><span>VOL</span>   <div class="bar"><div id="volumeBar" class="fill vol"></div></div>  <span id="volumeLevel">0%</span></div>
+    </div>
+  </div>
+
+  <canvas id="spectrumCanvas"></canvas>
+
   <script type="module" src="cube.js"></script>
 </body>
 </html>
